@@ -1,10 +1,10 @@
 # Client guide
 
-rconx provides synchronous and asynchronous interfaces for authenticating with an RCON server, executing commands, and collecting results. Applications that implement their own protocol interactions can use the [low-level clients](#low-level-clients).
+rconx provides synchronous and asynchronous clients for authenticating with a Source RCON server, executing commands, and collecting results. Applications that need direct packet exchange can use the [low-level clients](#low-level-clients).
 
 ## Executing one command
 
-`rconx.execute` and `rconx.execute_async` run one command on a new connection and close it when the call ends. These examples execute `list` on a Minecraft server with RCON enabled.
+`rconx.execute` and `rconx.execute_async` open a connection, authenticate, run one command, and close the connection before returning.
 
 ### Synchronous
 
@@ -31,9 +31,9 @@ async def main():
 asyncio.run(main())
 ```
 
-## Using a client
+## Reusing a client session
 
-Use `RconClient` or `AsyncRconClient` to manage connection and authentication explicitly and reuse the same session for further commands.
+`RconClient` and `AsyncRconClient` manage connection and authentication explicitly so an application can reuse one session across multiple commands.
 
 ### Synchronous client
 
@@ -64,68 +64,36 @@ async def main():
 asyncio.run(main())
 ```
 
-The shorter high-level examples below use an authenticated `RconClient` named `client` unless they create a client.
+### Session lifecycle
 
-### Client state and lifetime
+`create` returns a disconnected client. Entering the context manager does not connect or authenticate, and leaving it closes the connection and clears authentication. `connect_and_authenticate` establishes an authenticated session in one step, while `connect` and `authenticate` manage those steps separately. The connection methods and library-level execution functions also accept an optional `local_address` parameter of type `LocalAddress` to bind a local interface or port.
 
-Call `connect_and_authenticate` on a disconnected client to establish an authenticated connection. Use `connect` and `authenticate` to manage connection and authentication separately.
+`RconClient` and `AsyncRconClient` expose two read-only properties: `connected` indicates whether the client holds a connection, and `authenticated` indicates whether authentication has succeeded on the current connection.
 
-`RconClient` and `AsyncRconClient` expose these read-only properties:
+When a client is managed without a context manager, `close()` or `await aclose()` releases its connection. Closing is idempotent, and a closed client can connect and authenticate again later.
 
-| Property        | Meaning                                                           |
-|-----------------|-------------------------------------------------------------------|
-| `connected`     | The client has an established connection.                         |
-| `authenticated` | Authentication has succeeded for the client's current connection. |
+A client runs one operation at a time. Overlapping operations on the same client raise `RconStateError`.
 
-An authenticated client reuses its connection for subsequent commands. Leaving the context closes that connection and clears authentication. Applications that manage a client without a context can close it with `close()` or `await aclose()`. Closing may be repeated, and the same client can later connect and authenticate again.
+## Command input and output
 
-```python
-print(client.connected, client.authenticated)  # True True
-client.close()
-print(client.connected, client.authenticated)  # False False
-```
+Passwords and commands accept `str` or `bytes`. String inputs are encoded with `default_encoding`, which defaults to `utf8`, while byte inputs are sent unchanged. Embedded NUL bytes are rejected before sending.
 
-A client runs one operation at a time. Overlapping calls raise `RconStateError`.
+Command execution returns an `RconContent` object with two read-only properties: `content` holds the raw response bytes, and `text` decodes those bytes strictly using the client's configured encoding.
 
-## Command results
-
-Passwords and commands accept `str` or `bytes`. `rconx.execute`, `rconx.execute_async` and the clients' `create` methods accept `default_encoding` to set the encoding for string inputs, with a default of `utf8`. Byte inputs are sent unchanged.
-
-Command execution returns an `RconContent` containing the collected output:
-
-| Property  | Meaning                                                             |
-|-----------|---------------------------------------------------------------------|
-| `content` | The result as bytes.                                                |
-| `text`    | The result decoded strictly using the client's configured encoding. |
-
-```python
-response = client.execute('list')
-print(response.text)
-print(response.content)
-```
-
-The result remains usable after the connection closes. If `text` raises `UnicodeDecodeError`, the original bytes remain available through `content`, and an existing client connection is unaffected.
-
-The selected preset determines when result collection finishes.
+The returned `RconContent` remains usable after the connection closes. If accessing `text` raises `UnicodeDecodeError`, the raw bytes remain accessible through `content`, and an open client session is unaffected.
 
 ## Presets and server compatibility
 
-RCON commands can produce multiple response packets. `rconx.execute`, `rconx.execute_async` and the clients' `create` methods require a `preset` keyword argument, which accepts a `RconPreset` member or its exact name as a string.
+Because Source RCON responses can span multiple packets without a length-of-response field, clients need a server-appropriate rule to know when a command result is complete. `rconx.execute`, `rconx.execute_async`, and `create` require a `preset` keyword argument, accepting either an `RconPreset` member or its exact string name.
 
-| Preset          | Result collection                                                                                                                      |
-|-----------------|----------------------------------------------------------------------------------------------------------------------------------------|
-| `srcds`         | Collects command replies through the SRCDS completion exchange.                                                                        |
-| `minecraft`     | Waits for the first command reply before requesting an end-of-result marker. The server must send at least one reply for each command. |
-| `cuberite`      | Reads Cuberite's acknowledgement and complete command result.                                                                          |
-| `single_packet` | Treats the first command reply as the complete result.                                                                                 |
+| Preset          | Result collection                                                                                                  |
+|-----------------|--------------------------------------------------------------------------------------------------------------------|
+| `srcds`         | Sends an ending probe after the command and consumes SRCDS's two ending responses.                                 |
+| `minecraft`     | Waits for the first command reply before sending an ending probe. Requires at least one reply packet per command.  |
+| `cuberite`      | Consumes Cuberite's empty acknowledgement packet and full command result packet.                                   |
+| `single_packet` | Treats the first matching command reply as the complete result.                                                    |
 
-The client handles the preset's auxiliary responses and excludes them from the returned command output.
-
-```python
-from rconx import RconPreset
-
-client = RconClient.create('127.0.0.1', 27015, preset=RconPreset.srcds)
-```
+Auxiliary probe or acknowledgement packets are handled internally and excluded from the returned `RconContent`.
 
 ### Server compatibility
 
@@ -150,90 +118,81 @@ The following server versions have been tested with the listed presets.
 
 ### Timeouts
 
-`RconClient` accepts a `timeout` in seconds on its communication methods:
+`RconClient` accepts an optional `timeout` in seconds on its communication methods, with `None` disabling the timeout:
 
 | Method                     | Timeout scope                                                  |
 |----------------------------|----------------------------------------------------------------|
 | `connect`                  | Each underlying connection attempt.                            |
-| `authenticate`             | The complete authentication operation.                         |
-| `connect_and_authenticate` | A shared connection and authentication budget.                 |
+| `authenticate`             | The complete authentication exchange.                          |
+| `connect_and_authenticate` | Shared budget for connecting and authenticating.               |
 | `execute`                  | The complete command exchange, including all response packets. |
 
-`connect_and_authenticate` uses the time remaining after connecting for authentication. Connection establishment retains the timeout scope of `connect`.
+In `connect_and_authenticate`, authentication uses the time remaining after connecting, while connection attempts follow the timeout scope of `connect`. `rconx.execute` similarly shares one `timeout` budget across connection, authentication, and command execution. Receiving additional response packets does not reset an authentication or command timeout.
 
-The library-level `rconx.execute` function shares one `timeout` budget across connection, authentication, and command exchange. Its connection attempts follow the same timeout scope as `connect`.
-
-The default `None` disables the timeout. Receiving another packet does not renew an authentication or command timeout.
-
-```python
-response = client.execute('list', timeout=5)
-```
-
-`rconx.execute_async` and `AsyncRconClient` use caller-controlled asyncio timeouts, such as `asyncio.wait_for`. Cancellation during authentication or command execution closes the connection and propagates to the caller.
+`rconx.execute_async` and `AsyncRconClient` rely on caller-controlled asyncio timeouts such as `asyncio.wait_for`. Cancellation during authentication or command execution closes the connection before propagating to the caller.
 
 ### Size limits
 
-`rconx.execute`, `rconx.execute_async` and the clients' `create` methods accept these keyword arguments:
+`rconx.execute`, `rconx.execute_async`, and `create` accept the following size-limit options. Full option signatures are defined on `RconClientOptions`, `SyncRconExecuteOptions`, and `AsyncRconExecuteOptions`.
 
-| Setting                   | Default                                                                 | Scope                                  |
+| Option                    | Default                                                                 | Scope                                  |
 |---------------------------|-------------------------------------------------------------------------|----------------------------------------|
 | `max_send_packet_size`    | 1460 bytes for `minecraft`, 1504 bytes for `cuberite`, otherwise `None` | Each outgoing packet.                  |
 | `max_receive_packet_size` | 4 MiB                                                                   | Each incoming packet.                  |
 | `max_response_size`       | 4 MiB                                                                   | The accumulated output of one command. |
 
-Packet limits count encoded bytes, including the length header. `max_response_size` counts only command output. These limits are independent, and `None` removes an additional limit.
+Packet limits count complete encoded packets including the 4-byte length header. `max_response_size` counts only accumulated command output. Passing `None` disables the corresponding limit, while protocol packet length constraints still apply.
 
 ```python
-client = RconClient.create(
-    '127.0.0.1', 25575, preset='minecraft',
+from rconx import RconClient, RconPreset
+
+with RconClient.create(
+    '127.0.0.1', 25575,
+    preset=RconPreset.minecraft,
     max_response_size=8 * 1024 * 1024,
-)
+) as client:
+    client.connect_and_authenticate('MY_PASSWORD', timeout=5)
+    response = client.execute('list', timeout=5)
 ```
 
 ## Errors and recovery
 
-rconx classifies client failures with the following exceptions. All inherit from `RconError`. Operation failures also inherit from `RconOperationError`, which excludes local state errors reported by `RconStateError`.
+All rconx exceptions inherit from `RconError`. Operation failures inherit from `RconOperationError`, `RconPacketDecodeError` inherits from `RconProtocolError`, and local state errors raise `RconStateError`.
 
 | Exception                 | Meaning                                                                        |
 |---------------------------|--------------------------------------------------------------------------------|
-| `RconConnectionError`     | Connection establishment or transport failed.                                  |
-| `RconTimeoutError`        | A rconx time budget expired, or underlying I/O reported a timeout.              |
+| `RconConnectionError`     | Connection establishment or transport I/O failed.                              |
+| `RconTimeoutError`        | An rconx timeout expired, or underlying I/O timed out.                         |
 | `RconSizeLimitError`      | A packet or command result exceeded a configured size limit.                   |
 | `RconPacketDecodeError`   | A received packet could not be decoded.                                        |
-| `RconAuthenticationError` | The server explicitly refused authentication or authenticated access.          |
-| `RconProtocolError`       | A packet or exchange did not satisfy the RCON protocol requirements.           |
-| `RconStateError`          | The operation is invalid for the client state, or another operation is active. |
+| `RconAuthenticationError` | The server explicitly rejected authentication or authenticated access.         |
+| `RconProtocolError`       | A packet or exchange violated the expected RCON protocol behavior.             |
+| `RconStateError`          | The operation is invalid for the client's current state, or another call is active. |
 
-Argument validation can also raise `TypeError` or `ValueError`. Caller-controlled asyncio timeouts use the selected utility's timeout exception.
+Argument validation can raise `TypeError` or `ValueError`. Caller-controlled asyncio timeouts raise the timeout exception of the chosen asyncio utility.
 
-`RconClient` and `AsyncRconClient` handle failures as follows:
+Failure handling on `RconClient` and `AsyncRconClient`:
 
-| Failure                                                                     | Client state                                         |
-|-----------------------------------------------------------------------------|------------------------------------------------------|
-| A connection attempt fails.                                                 | Disconnected and unauthenticated.                    |
-| An `authenticate` or `execute` call is rejected before its exchange begins. | The existing state is preserved.                     |
-| An authentication or command exchange fails.                                | The connection closes and authentication is cleared. |
+| Failure                                                                              | Resulting client state                               |
+|--------------------------------------------------------------------------------------|------------------------------------------------------|
+| A connection attempt fails.                                                          | Disconnected and unauthenticated.                    |
+| An `authenticate` or `execute` call fails before starting I/O due to invalid state, invalid input, or an expired timeout. | Existing connection and authentication are preserved. |
+| An authentication or command exchange fails after I/O begins.                        | The connection closes and authentication is cleared. |
 
-After a communication failure, a client instance can connect and authenticate again. rconx does not automatically reconnect or resend commands. A command may have executed before its response was lost, so the application decides whether repeating it is appropriate.
-
-An application using a client instance can restore the connection after a transport failure:
+rconx never automatically reconnects or resends commands, because a command may have already executed on the server before its response was lost. After a communication failure, the same client instance can reconnect and authenticate explicitly:
 
 ```python
 from rconx import RconConnectionError
 
 try:
-    client.execute('list')
+    response = client.execute('list')
 except RconConnectionError:
     client.connect_and_authenticate('MY_PASSWORD')
 ```
 
 ## Low-level clients
 
-`RawRconClient(host, port)` and `AsyncRawRconClient(host, port)` exchange `Packet` objects. The application supplies request IDs and implements authentication and response collection.
-
-Both low-level clients use `connect` and support context managers for closing. The synchronous client uses `with`, and the asynchronous client uses `async with`.
-
-This example sends a Minecraft authentication request and reads its response as a packet:
+`RawRconClient(host, port)` and `AsyncRawRconClient(host, port)` exchange `Packet` objects directly. The caller is responsible for request IDs, authentication, and multi-packet response collection. Both support explicit `connect` and context managers for closing, and can reconnect after closing or a communication failure.
 
 ```python
 from rconx import Packet, PacketType, RawRconClient
@@ -251,30 +210,8 @@ with RawRconClient('127.0.0.1', 25575) as client:
 | `receive_packet()`                           | Receives one complete packet.                                                                    |
 | `try_receive_packet(first_byte_timeout=...)` | Receives a complete packet, or returns `None` if no packet starts within the specified interval. |
 
-Once a packet starts, receiving must complete. A partial-packet failure closes the connection. A `None` result from `try_receive_packet` describes only the waiting interval and does not establish the end of a command result.
+Once the first byte of a packet arrives, receiving must complete. Any partial-packet failure closes the connection. Returning `None` from `try_receive_packet` indicates only that no packet started during the wait interval, not that a server has finished sending command output.
 
-Synchronous low-level calls use a separate `timeout` for each send or receive. Asynchronous calls use caller-controlled timeouts.
+Synchronous low-level calls take an independent `timeout` per call, while asynchronous calls rely on caller-controlled timeouts. Both accept `max_send_packet_size`, which defaults to `None`, and `max_receive_packet_size`, which defaults to 4 MiB.
 
-Low-level clients accept the same packet-size keywords as high-level clients. Their outgoing limit defaults to `None`, and their incoming limit defaults to 4 MiB. Authentication state and accumulated result limits are managed by the application.
-
-### Connections
-
-[Low-level servers](server.md#low-level-servers) deliver `Connection` or `AsyncConnection` objects with the same packet methods.
-
-| Class             | Closing                                                                                                            |
-|-------------------|--------------------------------------------------------------------------------------------------------------------|
-| `Connection`      | `close()` closes the connection and interrupts pending communication.                                              |
-| `AsyncConnection` | `await aclose()` allows buffered writes to finish. `abort()` terminates communication and discards pending output. |
-
-A closed connection object cannot reconnect. A low-level client can establish a new connection after closing or a communication failure.
-
-A synchronous connection handler can use a context to close the delivered connection after reading one packet:
-
-```python
-from rconx import Connection
-
-
-def handle(connection: Connection):
-    with connection:
-        connection.receive_packet()
-```
+For `Connection` and `AsyncConnection` objects delivered by low-level servers, see the [server guide](server.md#low-level-servers).

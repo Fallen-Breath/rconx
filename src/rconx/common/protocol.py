@@ -15,6 +15,9 @@ MIN_PACKET_BODY_SIZE = _PACKET_HEADER.size + len(_TERMINATOR)
 
 
 class PacketType(IntEnum):
+	"""
+	Source RCON packet type constants
+	"""
 	response_value = 0
 	exec_command = 2
 	auth_response = 2
@@ -23,14 +26,23 @@ class PacketType(IntEnum):
 
 @dataclasses.dataclass(frozen=True)
 class Packet:
+	"""
+	Immutable Source RCON packet with request ID, type, and raw byte payload
+	"""
 	request_id: int
 	packet_type: int
 	payload: bytes
 
 	def encode(self) -> bytes:
+		"""
+		Encode the packet body without the 4-byte length header
+		"""
 		return self.__encode(_PACKET_HEADER.pack(self.__int32(self.request_id, 'request_id'), self.__int32(self.packet_type, 'packet_type')))
 
 	def encode_framed(self) -> bytes:
+		"""
+		Encode the complete packet including the 4-byte length header
+		"""
 		packet_size = _PACKET_HEADER.size + len(self.payload) + len(_TERMINATOR)
 		return self.__encode(_FRAMED_PACKET_HEADER.pack(
 			self.__int32(packet_size, 'packet_size'), self.__int32(self.request_id, 'request_id'), self.__int32(self.packet_type, 'packet_type'),
@@ -38,10 +50,20 @@ class Packet:
 
 	@classmethod
 	def decode(cls, data: Union[bytes, bytearray]) -> 'Packet':
+		"""
+		Decode a packet body without the 4-byte length header
+
+		:raises RconPacketDecodeError: If the packet body cannot be decoded
+		"""
 		return cls.__decode(data, 0)
 
 	@classmethod
 	def decode_framed(cls, data: Union[bytes, bytearray]) -> 'Packet':
+		"""
+		Decode a complete packet including the 4-byte length header
+
+		:raises RconPacketDecodeError: If the length header or packet body is invalid
+		"""
 		try:
 			packet_size = LENGTH_HEADER.unpack_from(data)[0]
 		except struct.error as err:

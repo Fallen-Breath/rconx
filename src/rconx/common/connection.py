@@ -58,6 +58,9 @@ class __BaseConnection:
 
 
 class Connection(__BaseConnection):
+	"""
+	Synchronous established RCON packet connection. Closed connections cannot reconnect
+	"""
 	def __init__(self, sock: socket.socket, **kwargs: Unpack[ConnectionOptions]):
 		"""
 		**Not public API**
@@ -241,6 +244,9 @@ class _AsyncStream:
 
 
 class AsyncConnection(__BaseConnection):
+	"""
+	Asynchronous established RCON packet connection. Closed connections cannot reconnect
+	"""
 	def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, **kwargs: Unpack[ConnectionOptions]):
 		"""
 		**Not public API**

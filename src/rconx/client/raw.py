@@ -16,6 +16,9 @@ _ResultT = TypeVar('_ResultT')
 
 @dataclasses.dataclass(frozen=True)
 class LocalAddress:
+	"""
+	Local host and port to bind when opening a client connection. Port ``0`` selects an ephemeral port
+	"""
 	host: str
 	port: int = 0
 
@@ -28,6 +31,9 @@ class _RawRconClientConfig:
 
 
 class RawRconClient:
+	"""
+	Synchronous low-level RCON client for sending and receiving ``Packet`` objects directly
+	"""
 	def __init__(self, host: str, port: int, **kwargs: Unpack[ConnectionOptions]):
 		"""
 		Configure the target address and packet size limits
@@ -137,6 +143,9 @@ class RawRconClient:
 
 
 class AsyncRawRconClient:
+	"""
+	Asynchronous low-level RCON client for sending and receiving ``Packet`` objects directly
+	"""
 	def __init__(self, host: str, port: int, **kwargs: Unpack[ConnectionOptions]):
 		"""
 		Configure the target address and packet size limits

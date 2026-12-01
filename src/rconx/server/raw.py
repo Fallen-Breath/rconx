@@ -81,6 +81,9 @@ class _BaseRawRconServer(Generic[_ConnectionT]):
 
 
 class RawRconServer(_BaseRawRconServer[Connection]):
+	"""
+	Synchronous low-level RCON TCP server that delivers accepted ``Connection`` objects to a callback
+	"""
 	def __init__(self, host: str, port: int, handler: Callable[[Connection], None], **kwargs: Unpack[RawRconServerOptions]):
 		"""
 		Configure a TCP listener and connection callback
@@ -210,6 +213,9 @@ class RawRconServer(_BaseRawRconServer[Connection]):
 
 
 class AsyncRawRconServer(_BaseRawRconServer[AsyncConnection]):
+	"""
+	Asynchronous low-level RCON TCP server that delivers accepted ``AsyncConnection`` objects to a callback
+	"""
 	def __init__(self, host: str, port: int, handler: Callable[[AsyncConnection], None], **kwargs: Unpack[RawRconServerOptions]):
 		"""
 		Configure TCP listeners and a connection callback

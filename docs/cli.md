@@ -13,7 +13,7 @@ The rconx command-line interface executes commands on an RCON server from a term
 | uv (temporary)   | -                                    | `uvx --from rconx_cli rconx --help`      |
 | Python module    | `python -m pip install rconx`        | `python -m rconx --help`                 |
 
-All invocation methods accept the same arguments. Running without arguments displays help. The examples below use `rconx`.
+All invocation methods accept the same arguments. Running without arguments displays help. The `--help` option prints the full option list, and `--version` prints the installed version. The examples below use `rconx`.
 
 ## Running commands
 
@@ -48,7 +48,7 @@ rconx -i 127.0.0.1:25575
 rconx "[::1]:25575" list
 ```
 
-Commands execute in order on the same authenticated connection. A failure ends the invocation and stops the remaining commands. When interactive mode is disabled, omitting commands checks only the connection and authentication, then exits.
+Commands execute in order on the same authenticated connection. A failure stops the remaining commands and exits with a non-zero status. When interactive mode is disabled, omitting commands checks only the connection and authentication, then exits.
 
 ## Authentication
 
@@ -67,7 +67,7 @@ The password source is selected as follows:
 | `--password-env NAME`                   | The value of the named environment variable.        |
 | `--password-file PATH`                  | The complete contents of the file as bytes.         |
 
-On multi-user systems, command-line passwords may be visible to other users through `ps`, so using environment variable is suggested.
+On multi-user systems, command-line passwords may be visible to other users through `ps`, so using an environment variable or password file is recommended.
 
 The three explicit password options are mutually exclusive. If the selected environment variable is not set or the selected file cannot be read, the invocation fails without falling back to another source. Empty password strings and empty files are allowed.
 
@@ -91,12 +91,7 @@ The CLI sends each nonempty input line as one command and ignores empty lines. E
 
 ## Output and encoding
 
-The CLI uses separate streams for results and diagnostics:
-
-| Stream                     | Content                                    |
-|----------------------------|--------------------------------------------|
-| Standard output (`stdout`) | Command results.                           |
-| Standard error (`stderr`)  | Interactive prompts and error diagnostics. |
+Command results are written to standard output (`stdout`), while interactive prompts and error diagnostics are written to standard error (`stderr`).
 
 ### Text output
 
